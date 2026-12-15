@@ -1,0 +1,38 @@
+services:
+  demo-ui:
+    image: eventrelay-go:local
+    profiles: ["demo"]
+    command: ["/app/demo-ui"]
+    environment:
+      EVENTRELAY_API_URL: http://api:8080
+      EVENTRELAY_ADMIN_TOKEN: ${ADMIN_TOKEN:?ADMIN_TOKEN is required}
+      DEMO_UI_ADDR: ":8083"
+    ports:
+      - "127.0.0.1:${RELAY_UI_PORT:-8083}:8083"
+    depends_on:
+      - api
+    networks:
+      - shared-infra
+
+  api:
+    environment:
+      DOWNSTREAM_URL: http://mock-sink:8082/events
+
+  dispatcher:
+    environment:
+      DOWNSTREAM_URL: http://mock-sink:8082/events
+
+  worker:
+    environment:
+      DOWNSTREAM_URL: http://mock-sink:8082/events
+
+  mock-sink:
+    image: eventrelay-go:local
+    profiles: ["demo"]
+    command: ["/app/mock-sink"]
+    environment:
+      MOCK_SINK_ADDR: ":8082"
+    ports:
+      - "127.0.0.1:${RELAY_SINK_PORT:-8082}:8082"
+    networks:
+      - shared-infra

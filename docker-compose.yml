@@ -1,0 +1,84 @@
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_DATABASE: eventrelay
+      MYSQL_ROOT_PASSWORD: root
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -proot"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      # mysql:8.0 starts a temporary server while applying init scripts. That
+      # server can answer mysqladmin ping before the final server is ready.
+      start_period: 60s
+  redis:
+    image: redis:7
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build: .
+    image: eventrelay-go:integration
+    command: ["/app/api"]
+    env_file: ${ENV_FILE:-.env}
+    ports:
+      - "127.0.0.1:${RELAY_API_PORT:-8080}:8080"
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  dispatcher:
+    image: eventrelay-go:integration
+    command: ["/app/dispatcher"]
+    env_file: ${ENV_FILE:-.env}
+    # Fault-injection controls used only by scripts/integration.sh.
+    environment:
+      PUBLISHER_TEST_PAUSE_AFTER_CLAIM: ${PUBLISHER_TEST_PAUSE_AFTER_CLAIM:-0s}
+      PUBLISHER_TEST_PAUSE_AFTER_XADD: ${PUBLISHER_TEST_PAUSE_AFTER_XADD:-0s}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${RELAY_DISPATCHER_METRICS_PORT:-9092}:9090"
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+  worker:
+    image: eventrelay-go:integration
+    command: ["/app/worker"]
+    env_file: ${ENV_FILE:-.env}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${RELAY_HEALTH_PORT:-8081}:8081"
+      - "127.0.0.1:${RELAY_WORKER_METRICS_PORT:-9091}:9090"
+    depends_on:
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      mock-sink: {condition: service_started}
+  mock-sink:
+    image: eventrelay-go:integration
+    command: ["/app/mock-sink"]
+    environment:
+      MOCK_SINK_ADDR: :8082
+    ports:
+      - "127.0.0.1:${RELAY_SINK_PORT:-8082}:8082"
+  demo-ui:
+    image: eventrelay-go:integration
+    profiles: ["demo"]
+    command: ["/app/demo-ui"]
+    environment:
+      EVENTRELAY_API_URL: http://api:8080
+      EVENTRELAY_ADMIN_TOKEN: admin-token-replace-me
+      DEMO_UI_ADDR: ":8083"
+    ports:
+      - "127.0.0.1:${RELAY_UI_PORT:-18083}:8083"
+    depends_on: [api]
+volumes:
+  mysql-data:
+  redis-data:

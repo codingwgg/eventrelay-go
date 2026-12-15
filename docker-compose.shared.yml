@@ -1,0 +1,52 @@
+name: eventrelay
+
+services:
+  migrate:
+    image: mysql:8.0
+    profiles: ["migrate"]
+    env_file: ${ENV_FILE:-.env}
+    entrypoint: ["/bin/sh"]
+    command: ["/usr/local/bin/eventrelay-migrate.sh"]
+    volumes:
+      - ./migrations:/migrations:ro
+      - ./scripts/migrate-container.sh:/usr/local/bin/eventrelay-migrate.sh:ro
+    networks:
+      - shared-infra
+
+  api:
+    image: eventrelay-go:local
+    build: .
+    command: ["/app/api"]
+    env_file: ${ENV_FILE:-.env}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${RELAY_API_PORT:-8080}:8080"
+    networks:
+      - shared-infra
+
+  dispatcher:
+    image: eventrelay-go:local
+    command: ["/app/dispatcher"]
+    env_file: ${ENV_FILE:-.env}
+    restart: unless-stopped
+    expose:
+      - "8081"
+      - "9090"
+    networks:
+      - shared-infra
+
+  worker:
+    image: eventrelay-go:local
+    command: ["/app/worker"]
+    env_file: ${ENV_FILE:-.env}
+    restart: unless-stopped
+    expose:
+      - "8081"
+      - "9090"
+    networks:
+      - shared-infra
+
+networks:
+  shared-infra:
+    external: true
+    name: shared-infra

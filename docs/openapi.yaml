@@ -1,0 +1,119 @@
+openapi: 3.0.3
+info:
+  title: EventRelay API
+  version: 0.1.0
+  description: Durable webhook ingestion and at-least-once event processing service.
+servers:
+  - url: http://localhost:8080
+paths:
+  /v1/admin/summary:
+    get:
+      operationId: eventStatusSummary
+      security: [{bearerAuth: []}]
+      description: Read-only current event counts grouped by status. Received is a state count, not total ingress.
+      responses:
+        '200':
+          description: Counts for all six current statuses
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [received, queued, processing, retry_scheduled, processed, dead_letter]
+                properties:
+                  received: {type: integer, format: int64}
+                  queued: {type: integer, format: int64}
+                  processing: {type: integer, format: int64}
+                  retry_scheduled: {type: integer, format: int64}
+                  processed: {type: integer, format: int64}
+                  dead_letter: {type: integer, format: int64}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/webhooks/demo:
+    post:
+      operationId: ingestDemoWebhook
+      parameters:
+        - {name: X-Webhook-Id, in: header, required: true, schema: {type: string}}
+        - {name: X-Webhook-Timestamp, in: header, required: true, schema: {type: string}}
+        - {name: X-Webhook-Signature, in: header, required: true, schema: {type: string, example: v1=...}}
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses:
+        '200': {$ref: '#/components/responses/WebhookAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/WebhookUnauthorized'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/webhooks/stripe:
+    post:
+      operationId: ingestStripeWebhook
+      parameters: [{name: Stripe-Signature, in: header, required: true, schema: {type: string}}]
+      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      responses:
+        '200': {$ref: '#/components/responses/WebhookAccepted'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/WebhookUnauthorized'}
+        '413': {$ref: '#/components/responses/PayloadTooLarge'}
+        '503': {$ref: '#/components/responses/ServiceUnavailable'}
+  /v1/admin/events:
+    get:
+      security: [{bearerAuth: []}]
+      parameters:
+        - {name: status, in: query, schema: {type: string}}
+        - {name: provider, in: query, schema: {type: string}}
+        - {name: event_type, in: query, schema: {type: string}}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 50}}
+        - {name: cursor, in: query, schema: {type: string}}
+      responses:
+        '200': {description: Event page}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+  /v1/admin/events/{id}:
+    get:
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      responses:
+        '200': {description: Event detail}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: Event not found}
+  /v1/admin/events/{id}/replay:
+    post:
+      security: [{bearerAuth: []}]
+      parameters: [{name: id, in: path, required: true, schema: {type: string, format: uuid}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: {reason: {type: string, minLength: 1}}
+      responses:
+        '200': {description: Replay accepted}
+        '400': {description: Invalid request}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404': {description: Event not found}
+        '409': {description: Event is not dead letter}
+  /health/live:
+    get: {responses: {'200': {description: Process is alive}}}
+  /health/ready:
+    get: {responses: {'200': {description: Ready or degraded durable ingestion}, '503': {description: MySQL unavailable}}}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}
+  responses:
+    Unauthorized: {description: Invalid or missing bearer token}
+    WebhookUnauthorized: {description: Invalid or missing webhook signature}
+    BadRequest: {description: Invalid webhook headers or JSON payload}
+    PayloadTooLarge: {description: Request body exceeds MAX_BODY_BYTES}
+    ServiceUnavailable: {description: Webhook could not be durably stored}
+    WebhookAccepted:
+      description: Durable ingestion result
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [accepted, duplicate, conflict, event_id]
+            properties:
+              accepted: {type: boolean}
+              duplicate: {type: boolean}
+              conflict: {type: boolean}
+              event_id: {type: string, format: uuid}
